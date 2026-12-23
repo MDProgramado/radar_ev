@@ -5,6 +5,11 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![Poetry](https://img.shields.io/badge/poetry-2.3-purple.svg)](https://python-poetry.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Testes](https://github.com/MDProgramado/radar_ev/actions/workflows/testes.yml/badge.svg)](https://github.com/MDProgramado/radar_ev/actions/workflows/testes.yml)
+
+> **Aviso sobre resultados antigos.** Até 23/12/2026, o EV dos mercados com par Over/Under pagava pela odd sem
+> a margem da casa, o que inflava o resultado. Oportunidades e resultados de backtest gerados antes disso são
+> **inválidos**. O backtest agora recalcula o EV com a odd oferecida, mas ainda não foi refeito com os dados reais.
 
 ## 📋 Visão Geral
 
@@ -12,7 +17,8 @@ O Radar +EV analisa mercados estatísticos de futebol (escanteios, cartões) usa
 
 1. **API-Football** — dados de jogos, odds da Betano, estatísticas históricas
 2. **Modelo Poisson** — calcula probabilidade real de eventos (ex: total escanteios > 9.5)
-3. **Comparação de odds** — odd justa (1/probabilidade) vs odd oferecida pela Betano
+3. **Comparação de odds** — probabilidade do modelo × odd oferecida pela Betano (EV). A margem da casa é removida
+   só para estimar a probabilidade do mercado
 4. **Regras de negócio** — motivação, escalação, derby mode, janela pré-match
 5. **Alertas Telegram** — oportunidades aprovadas são enviadas ao usuário
 
@@ -20,7 +26,7 @@ O Radar +EV analisa mercados estatísticos de futebol (escanteios, cartões) usa
 
 ```bash
 # Clone o repositório
-git clone <repo-url>
+git clone https://github.com/MDProgramado/radar_ev.git
 cd radar_ev
 
 # Instale dependências com Poetry
@@ -45,6 +51,8 @@ poetry run python test_api.py
 ```
 
 ## 🧪 Testes
+
+São 244 testes (pytest), rodados na CI a cada push e a cada PR.
 
 ```bash
 # Rodar todos os testes
@@ -99,8 +107,23 @@ radar_ev/
 λ_total = média_favor_mandante + média_contra_visitante
 P(total > 9.5) = 1 – Σ P(X=k) para k=0..9
 Odd justa = 1 / P(total > 9.5)
-EV% = (odd_justa - odd_oferecida) / odd_oferecida × 100
+EV% = (P(total > 9.5) × odd_oferecida − 1) × 100
 ```
+
+A aposta paga pela odd oferecida, então é ela que entra no EV. A remoção da margem (par Over/Under) serve só para
+estimar a probabilidade do mercado e comparar com o modelo; ela não entra no pagamento.
+
+Exemplo: modelo diz 55%, a casa paga 1,90 no Over e 1,90 no Under. O mercado, sem margem, diz 50%.
+EV = (0,55 × 1,90 − 1) × 100 = **4,5%**. A versão antiga pagava 2,00 (a odd sem margem) e dava 10%.
+
+### Backtest
+
+```bash
+poetry run python -m radar_ev.backtester
+```
+
+O backtest não usa o `ev_percent` gravado: recalcula `(confidence × offered_odd − 1) × 100` para cada oportunidade
+e só mantém as que passam no `MIN_EV_PERCENT` com a fórmula certa. O lucro real (`profit`) já usava a odd oferecida.
 
 ## 🐳 Docker
 

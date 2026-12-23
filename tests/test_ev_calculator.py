@@ -5,9 +5,9 @@ test_ev_calculator.py — Testes para o cálculo de valor esperado.
 import pytest
 from radar_ev.ev_calculator import (
     calculate_ev,
-    calculate_ev_vig_removed,
     calculate_kelly,
     create_opportunity,
+    market_probability,
     remove_vig,
 )
 from radar_ev.models import Match, Odds, Prediction
@@ -48,8 +48,8 @@ class TestRemoveVig:
             remove_vig([1.90, 1.90], method="shin")
 
 
-class TestEvVigRemoved:
-    """EV com odd justa vs. EV com odd bruta."""
+class TestMarketProbability:
+    """A margem sai só da probabilidade do mercado; o EV paga pela odd oferecida."""
 
     def _pred(self, prob: float = 0.55) -> Prediction:
         return Prediction(
@@ -57,16 +57,20 @@ class TestEvVigRemoved:
             probability=prob, fair_odd=1.0 / prob, model_version="poisson_v1",
         )
 
-    def test_ev_without_vig_is_not_below_raw_ev(self):
-        # p=0.55, Over 9.5 = 1.90, Under 9.5 = 1.90
-        # EV_bruto = (0.55*1.90 − 1)*100 = 4.50%
-        # EV_justo = (0.55*2.00 − 1)*100 = 10.00%  (vig removido)
+    def test_market_probability_removes_margin(self):
+        # Over 9.5 = 1.90, Under 9.5 = 1.90 → mercado diz 50% para o Over
+        assert market_probability(1.90, 1.90) == pytest.approx(0.50)
+        # 2.10 / 1.75 → mesma conta do remove_vig
+        assert market_probability(2.10, 1.75) == pytest.approx(remove_vig([2.10, 1.75])[0])
+
+    def test_ev_pays_offered_odd_not_fair_odd(self):
+        # p=0.55, Over 9.5 = 1.90 (Under 1.90).
+        # A aposta paga 1.90: EV = (0.55 × 1.90 − 1) × 100 = 4.50%.
+        # A versão antiga pagava pela odd sem margem (2.00) e dava 10.00%.
         pred = self._pred(0.55)
-        ev_raw = calculate_ev(pred, 1.90)
-        ev_fair = calculate_ev_vig_removed(pred, 1.90, 1.90)
-        assert abs(ev_raw - 4.50) < 0.01
-        assert abs(ev_fair - 10.00) < 0.01
-        assert ev_fair > ev_raw  # soberestimado não: subestimado sem remoção
+        ev = calculate_ev(pred, 1.90)
+        assert ev == pytest.approx(4.50)
+        assert ev < calculate_ev(pred, 1.0 / market_probability(1.90, 1.90))
 
     def test_three_outcomes_sums_to_one(self):
         # Mercado de 3 resultados (genérico, ex: 1X2) — soma = 1.0

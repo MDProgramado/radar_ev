@@ -30,8 +30,8 @@ from radar_ev.config import settings
 from radar_ev.db import get_db_connection
 from radar_ev.ev_calculator import (
     calculate_ev,
-    calculate_ev_vig_removed,
     create_opportunity,
+    market_probability,
 )
 from radar_ev.vig_stats import vig_stats
 from radar_ev.http_client import (
@@ -228,17 +228,23 @@ def _calculate_ev_without_vig(
     odds_list: list,
     strict: bool = False,
 ) -> Optional[tuple[float, bool, bool]]:
-    """Calcula o EV usando a odd justa (sem vig) quando o par Over/Under existe.
+    """Calcula o EV com a odd oferecida e, se houver par, a probabilidade do mercado.
 
-    Se o mercado complementar não estiver na lista (ex: mock), cai para o EV
-    com a odd bruta e registra em log WARNING — sem quebrar o pipeline. Quando
+    O EV é sempre ``(p_modelo × odd_oferecida − 1) × 100``: a aposta paga pela
+    odd oferecida. Quando o par Over/Under existe, a margem é removida só para
+    estimar a probabilidade do mercado (registrada em log, para comparar com o
+    modelo). O nome da função vem da versão antiga, que pagava pela odd sem
+    margem e inflava o EV.
+
+    Se o mercado complementar não estiver na lista (ex: mock), registra em log
+    WARNING — sem quebrar o pipeline. Quando
     existe complemento apenas com limiar divergente, marca ``limiar_divergente``
     (contado separadamente para decidir interpolação futura).
 
     Com ``strict=True`` (pipeline real), mercado SEM par exato é DESCARTADO
-    (retorna None): sem o resultado complementar não é possível remover o vig,
-    e a odd bruta de um mercado órfão gera EV incomparável (fonte dos EV
-    absurdos de 822%, 527%...). O mock mantém o fallback para o dado sintético.
+    (retorna None): sem o resultado complementar não dá para conferir o
+    mercado, e um mercado órfão gerou EV absurdo (822%, 527%...). O mock mantém
+    o fallback para o dado sintético.
 
     Args:
         prediction: Predição do modelo.
@@ -258,7 +264,15 @@ def _calculate_ev_without_vig(
     if divergent:
         vig_stats.record_divergent()
     if vig_used:
-        return calculate_ev_vig_removed(prediction, offered_odd, complementary), True, False
+        p_market = market_probability(offered_odd, complementary)
+        logger.debug(
+            "market_probability",
+            match_id=getattr(prediction, "match_id", None),
+            market=market,
+            p_modelo=round(getattr(prediction, "probability", 0.0), 4),
+            p_mercado=round(p_market, 4),
+        )
+        return calculate_ev(prediction, offered_odd), True, False
     logger.warning(
         "complementary_odd_not_found",
         match_id=getattr(prediction, "match_id", None),

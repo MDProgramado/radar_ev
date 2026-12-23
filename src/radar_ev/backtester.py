@@ -7,6 +7,11 @@ métricas de desempenho do sistema para provar lucratividade ao longo do tempo.
 Validações adicionais:
 - Holdout temporal (70/30 por match_date) para detectar sobreajuste.
 - Tamanho mínimo de amostra para a conclusão ser estatisticamente defensável.
+
+EV recalculado: versões antigas gravaram `ev_percent` pagando pela odd sem
+margem, o que inflava o EV. O backtest não confia no valor gravado: recalcula
+`(confidence × offered_odd − 1) × 100` e só mantém as oportunidades que
+passam no EV mínimo com a fórmula certa.
 """
 
 import math
@@ -16,6 +21,7 @@ from typing import Any
 
 import structlog
 
+from radar_ev.config import settings
 from radar_ev.db import get_db_connection, turso_configured
 
 logger = structlog.get_logger(__name__)
@@ -27,6 +33,44 @@ def _row_value(row: object, key: str, default: Any = 0.0) -> Any:
         return row[key]  # type: ignore[index]
     except (KeyError, IndexError, ValueError, TypeError):
         return default
+
+
+def corrected_ev(row: object) -> float | None:
+    """EV com a fórmula certa: (probabilidade do modelo × odd oferecida − 1) × 100.
+
+    Usa as colunas `confidence` (probabilidade do modelo) e `offered_odd`.
+    Retorna None se faltar algum dos dois.
+    """
+    p = _row_value(row, "confidence", None)
+    odd = _row_value(row, "offered_odd", None)
+    if p is None or odd is None:
+        return None
+    return (float(p) * float(odd) - 1.0) * 100.0
+
+
+def recompute_ev(rows: list, min_ev: float) -> tuple[list[dict], int]:
+    """Reaplica a fórmula certa às oportunidades gravadas.
+
+    Args:
+        rows: Linhas da tabela `opportunities`.
+        min_ev: EV mínimo (%) para uma oportunidade ser recomendada.
+
+    Returns:
+        (linhas que passam no EV mínimo, com `ev_percent` recalculado;
+         quantas linhas ficaram de fora).
+    """
+    kept: list[dict] = []
+    dropped = 0
+    for r in rows:
+        # sqlite3.Row e TursoRow iteram pelos valores, na ordem de keys().
+        data = dict(zip(r.keys(), r, strict=True)) if hasattr(r, "keys") and not isinstance(r, dict) else dict(r)
+        ev = corrected_ev(data)
+        if ev is None or ev < min_ev:
+            dropped += 1
+            continue
+        data["ev_percent"] = ev
+        kept.append(data)
+    return kept, dropped
 
 
 def minimum_sample_size(
@@ -167,6 +211,16 @@ def run_backtest(db_path: str = "data/history.db"):
             print("============================================================")
             print("Nenhum dado histórico encontrado. O sistema precisa rodar e")
             print("salvar oportunidades no banco de dados primeiro.")
+            return
+
+        gravadas = len(rows)
+        rows, fora = recompute_ev(rows, settings.min_ev_percent)
+        print("============================================================")
+        print("EV recalculado com a odd oferecida (o EV gravado não é usado).")
+        print(f"Oportunidades gravadas: {gravadas}")
+        print(f"Abaixo do EV mínimo ({settings.min_ev_percent:.1f}%) com a fórmula certa: {fora}")
+        if not rows:
+            print("Nenhuma oportunidade passa no EV mínimo com a fórmula certa.")
             return
 
         ev_total = sum(r['ev_percent'] for r in rows)
