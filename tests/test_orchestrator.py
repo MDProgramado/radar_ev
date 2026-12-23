@@ -5,7 +5,7 @@ test_orchestrator.py — Testes para o pipeline orquestrador.
 import pytest
 from unittest.mock import AsyncMock, Mock, patch
 from radar_ev.collectors.football_api import FootballAPICollector
-from radar_ev.ev_calculator import calculate_ev, calculate_ev_vig_removed
+from radar_ev.ev_calculator import calculate_ev
 from radar_ev.models import Match, Odds, Prediction
 from radar_ev.orchestrator import (
     _calculate_ev_without_vig,
@@ -434,7 +434,7 @@ class TestVigFallback:
         ev, vig_used, divergent = _calculate_ev_without_vig(pred, 2.10, "corners_over_9.5", odds_list)
         assert vig_used is True
         assert divergent is False
-        assert ev == pytest.approx(calculate_ev_vig_removed(pred, 2.10, 1.75))
+        assert ev == pytest.approx(calculate_ev(pred, 2.10))  # paga pela odd oferecida
         assert _complementary_odd("corners_over_9.5", odds_list) == 1.75
         assert vig_stats.with_vig == 1
         assert vig_stats.fallback == 0
@@ -533,7 +533,7 @@ class TestVigFallback:
         ev, vig_used, divergent = result
         assert vig_used is True
         assert divergent is False
-        assert ev == pytest.approx(calculate_ev_vig_removed(pred, 2.10, 1.75))
+        assert ev == pytest.approx(calculate_ev(pred, 2.10))  # paga pela odd oferecida
         assert vig_stats.with_vig == 1
 
     def test_strict_divergent_line_returns_none(self, caplog):

@@ -2,8 +2,9 @@
 ev_calculator.py — Cálculos matemáticos de valor esperado.
 
 Funções puras para:
-- Remover o overround (vig) das odds da casa antes da comparação com o modelo.
-- Calcular o EV percentual entre a odd justa e a odd oferecida.
+- Remover o overround (vig) das odds da casa, para estimar a probabilidade do
+  mercado.
+- Calcular o EV percentual: probabilidade do modelo × odd oferecida − 1.
 - Criar objetos Opportunity a partir dos componentes do pipeline.
 """
 
@@ -90,37 +91,31 @@ def remove_vig(odds: Sequence[float], method: str = "proportional") -> List[floa
     return [p / margin for p in implied]
 
 
-def calculate_ev_vig_removed(
-    prediction: Prediction,
+def market_probability(
     offered_odd: float,
     complementary_odd: float,
     method: str = settings.vig_removal_method,
 ) -> float:
-    """Calcula o EV comparando o modelo com a odd da casa SEM a margem (vig).
+    """Estima a probabilidade que o MERCADO atribui ao resultado, sem a margem.
 
-    A odd bruta (ex: Over 9.5 = 1.90) já carrega o overround da Betano. Antes
-    de comparar com a probabilidade do modelo, recalculamos a odd justa do
-    mesmo evento usando também a odd do resultado complementar (Under 9.5):
+    A odd bruta (ex: Over 9.5 = 1.90) já carrega o overround da casa. Com a
+    odd do resultado complementar (Under 9.5), a margem sai da probabilidade:
 
-        p_fair_over = (1/over) / ((1/over) + (1/under))
-        odd_fair_over = 1 / p_fair_over
-        EV% = (p_modelo × odd_fair_over − 1) × 100
+        p_mercado_over = (1/over) / ((1/over) + (1/under))
 
-    Como a remoção de vig só aumenta o preço (a margem encolhe a odd), este EV
-    é sempre ≥ EV com a odd bruta — usar a odd bruta SUBESTIMA o valor real.
+    Serve só para comparar o modelo com o mercado. NÃO entra no pagamento: a
+    aposta paga pela odd oferecida, então o EV usa `calculate_ev` com a odd
+    bruta. Pagar pela odd sem margem (1 / p_mercado) inflava o EV.
 
     Args:
-        prediction: Predição do modelo (probabilidade real).
         offered_odd: Odd bruta do mercado avaliado (ex: Over 9.5).
         complementary_odd: Odd bruta do resultado complementar (Under 9.5).
         method: Método de remoção de vig (default vindo do settings).
 
     Returns:
-        EV percentual calculado com a odd justa (sem margem da casa).
+        Probabilidade do mercado para o resultado avaliado (0 a 1).
     """
-    probabilities = remove_vig([offered_odd, complementary_odd], method)
-    fair_offered_odd = 1.0 / probabilities[0]
-    return calculate_ev(prediction, fair_offered_odd)
+    return remove_vig([offered_odd, complementary_odd], method)[0]
 
 
 def calculate_kelly(
@@ -183,8 +178,10 @@ def create_opportunity(
         odds: Odd oferecida pela casa.
         ev_percent: Valor esperado percentual calculado.
         reasoning: Justificativa da oportunidade.
-        vig_removed: True se o EV usou odd justa (par Over/Under); False se
-                     usou odd bruta (fallback). Persistido para monitoramento.
+        vig_removed: True se o par Over/Under existe e a probabilidade do
+                     mercado sem margem foi calculada; False se não havia par
+                     (fallback). O EV usa a odd oferecida nos dois casos.
+                     Persistido para monitoramento.
         vig_divergente: True se caiu em fallback mas existe complemento com
                         limiar divergente (candidato a interpolação futura).
 

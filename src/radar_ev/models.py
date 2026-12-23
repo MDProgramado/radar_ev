@@ -119,8 +119,9 @@ class Opportunity(BaseModel):
     )
     vig_removed: Optional[bool] = Field(
         None,
-        description="True se o EV usou odd justa (par Over/Under encontrado); "
-                    "False se caiu em fallback (odd bruta); None se não registrado",
+        description="True se o par Over/Under foi encontrado (probabilidade do mercado "
+                    "sem margem calculada); False se não havia par (fallback); None se "
+                    "não registrado. O EV usa a odd oferecida nos dois casos.",
     )
     vig_divergente: Optional[bool] = Field(
         None,
