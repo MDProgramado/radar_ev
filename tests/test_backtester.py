@@ -13,10 +13,43 @@ import pytest
 from radar_ev.backtester import (
     compute_holdout,
     compute_metrics,
+    corrected_ev,
     minimum_sample_size,
     possible_overfitting,
+    recompute_ev,
     roi_std_dev,
 )
+
+
+def test_corrected_ev_pays_offered_odd():
+    """EV = (confidence × offered_odd − 1) × 100, sem usar o ev_percent gravado."""
+    row = {"confidence": 0.55, "offered_odd": 1.90, "ev_percent": 10.0}
+    assert corrected_ev(row) == pytest.approx(4.50)
+
+
+def test_corrected_ev_without_data_is_none():
+    assert corrected_ev({"offered_odd": 1.90}) is None
+
+
+def test_recompute_ev_drops_rows_below_minimum():
+    """Linha gravada com EV inflado (10%) cai para 4,5% e sai com EV mínimo de 5%."""
+    inflada = {"id": 1, "confidence": 0.55, "offered_odd": 1.90, "ev_percent": 10.0}
+    boa = {"id": 2, "confidence": 0.60, "offered_odd": 1.90, "ev_percent": 20.0}
+    kept, dropped = recompute_ev([inflada, boa], min_ev=5.0)
+    assert dropped == 1
+    assert [r["id"] for r in kept] == [2]
+    assert kept[0]["ev_percent"] == pytest.approx(14.0)
+
+
+def test_recompute_ev_accepts_sqlite_rows():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE o (id INTEGER, confidence REAL, offered_odd REAL, ev_percent REAL)")
+    conn.execute("INSERT INTO o VALUES (1, 0.60, 1.90, 99.0)")
+    rows = conn.execute("SELECT * FROM o").fetchall()
+    kept, dropped = recompute_ev(rows, min_ev=5.0)
+    assert dropped == 0
+    assert kept[0]["ev_percent"] == pytest.approx(14.0)
 
 
 def _opp(make_id: int) -> dict:
@@ -113,13 +146,13 @@ def test_run_backtest_prints_holdout_block(capsys, tmp_path, monkeypatch):
     conn.execute(
         "CREATE TABLE opportunities (id INTEGER PRIMARY KEY, match_id INTEGER, "
         "status TEXT, result_won BOOLEAN, profit REAL, recommended_stake REAL, "
-        "offered_odd REAL, ev_percent REAL, match_date TIMESTAMP)"
+        "offered_odd REAL, ev_percent REAL, confidence REAL, match_date TIMESTAMP)"
     )
     for i in range(10):
         conn.execute(
             "INSERT INTO opportunities (id, match_id, status, result_won, profit, "
-            "recommended_stake, offered_odd, ev_percent, match_date) VALUES (?, ?, "
-            "'RESOLVED', 1, 0.5, 2.5, 2.0, 12.0, ?)",
+            "recommended_stake, offered_odd, ev_percent, confidence, match_date) VALUES (?, ?, "
+            "'RESOLVED', 1, 0.5, 2.5, 2.0, 12.0, 0.56, ?)",  # 0.56 × 2.0 − 1 = 12%
             (i + 1, i + 1, f"2025-01-{i + 1:02d}T12:00:00+00:00"),
         )
     conn.commit()
